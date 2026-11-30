@@ -7,7 +7,9 @@
     "deploy": "anchor deploy --provider.cluster devnet",
     "open-position": "npx ts-node scripts/open-position.ts",
     "verify:week11": "npx ts-node scripts/verify-week11-devnet.ts",
-    "week11:position": "npx ts-node scripts/open-week11-position.ts"
+    "week11:position": "npx ts-node scripts/open-week11-position.ts",
+    "week12-14:devnet": "npx ts-node scripts/week12-14-devnet.ts",
+    "verify:week12-14": "npx ts-node scripts/verify-week12-14-devnet.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.31.1",

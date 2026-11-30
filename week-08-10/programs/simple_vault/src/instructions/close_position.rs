@@ -2,13 +2,13 @@ use anchor_lang::prelude::*;
 use anchor_spl::memo::Memo;
 use anchor_spl::token::Token;
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{Mint, TokenAccount};
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 use raydium_clmm_cpi::{
     cpi,
     states::{PersonalPositionState, PoolState, TickArrayState},
 };
 
-use crate::VaultState;
+use crate::{VaultClmmPosition, VaultError, VaultState};
 
 /// Закрыть позицию в Raydium CLMM через CPI.
 ///
@@ -40,15 +40,27 @@ pub struct CloseRaydiumPosition<'info> {
     )]
     pub vault_token_account: InterfaceAccount<'info, TokenAccount>,
 
-    /// wSOL account vault PDA — получит wSOL обратно
+    /// Secondary token ATA owned by the vault PDA.
     #[account(
         mut,
-        token::mint = wsol_mint,
-        token::authority = vault_state,
+        associated_token::mint = secondary_mint,
+        associated_token::authority = vault_state,
+        associated_token::token_program = secondary_token_program,
     )]
-    pub vault_wsol_account: InterfaceAccount<'info, TokenAccount>,
+    pub vault_secondary_token_account: InterfaceAccount<'info, TokenAccount>,
 
-    pub wsol_mint: InterfaceAccount<'info, Mint>,
+    pub secondary_mint: InterfaceAccount<'info, Mint>,
+    pub secondary_token_program: Interface<'info, TokenInterface>,
+
+    #[account(
+        mut,
+        seeds = [b"clmm_position", vault_state.key().as_ref()],
+        bump = vault_position.bump,
+        constraint = vault_position.vault == vault_state.key() @ VaultError::Unauthorized,
+        constraint = vault_position.pool == pool_state.key() @ VaultError::InvalidPoolAccount,
+        constraint = vault_position.nft_mint == position_nft_mint.key() @ VaultError::InvalidPosition,
+    )]
+    pub vault_position: Account<'info, VaultClmmPosition>,
 
     // ─── Raydium CLMM аккаунты ────────────────────────────────────────────
 
@@ -121,15 +133,22 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
 
     // Определяем порядок токенов (какой account получает token0, какой token1)
     let my_token_mint = ctx.accounts.vault_state.token_mint;
+    let secondary_mint = ctx.accounts.secondary_mint.key();
     let pool_mint_0 = ctx.accounts.vault_0_mint.key();
+    let pool_mint_1 = ctx.accounts.vault_1_mint.key();
+    require!(
+        (pool_mint_0 == my_token_mint && pool_mint_1 == secondary_mint)
+            || (pool_mint_0 == secondary_mint && pool_mint_1 == my_token_mint),
+        VaultError::InvalidTokenPair
+    );
     let (recipient_0, recipient_1) = if pool_mint_0 == my_token_mint {
         (
             ctx.accounts.vault_token_account.to_account_info(),
-            ctx.accounts.vault_wsol_account.to_account_info(),
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
         )
     } else {
         (
-            ctx.accounts.vault_wsol_account.to_account_info(),
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
             ctx.accounts.vault_token_account.to_account_info(),
         )
     };
@@ -183,6 +202,70 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
 
     cpi::close_position(close_ctx)?;
 
+    ctx.accounts.vault_token_account.reload()?;
+    ctx.accounts.vault_state.total_tokens = ctx.accounts.vault_token_account.amount;
+    ctx.accounts.vault_position.close(ctx.accounts.admin.to_account_info())?;
+
     msg!("Position closed: liquidity={}", liquidity);
+    Ok(())
+}
+
+pub fn collect_fees<'a, 'b, 'c: 'info, 'info>(
+    ctx: Context<'a, 'b, 'c, 'info, CloseRaydiumPosition<'info>>,
+) -> Result<()> {
+    let remaining = ctx.remaining_accounts.to_vec();
+    let token_mint_key = ctx.accounts.vault_state.token_mint;
+    let bump = ctx.accounts.vault_state.bump;
+    let vault_seeds: &[&[&[u8]]] = &[&[b"vault", token_mint_key.as_ref(), &[bump]]];
+    let my_token_mint = ctx.accounts.vault_state.token_mint;
+    let secondary_mint = ctx.accounts.secondary_mint.key();
+    let pool_mint_0 = ctx.accounts.vault_0_mint.key();
+    let pool_mint_1 = ctx.accounts.vault_1_mint.key();
+    require!(
+        (pool_mint_0 == my_token_mint && pool_mint_1 == secondary_mint)
+            || (pool_mint_0 == secondary_mint && pool_mint_1 == my_token_mint),
+        VaultError::InvalidTokenPair
+    );
+    let (recipient_0, recipient_1) = if pool_mint_0 == my_token_mint {
+        (
+            ctx.accounts.vault_token_account.to_account_info(),
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
+        )
+    } else {
+        (
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
+            ctx.accounts.vault_token_account.to_account_info(),
+        )
+    };
+
+    let cpi_accounts = cpi::accounts::DecreaseLiquidityV2 {
+        nft_owner: ctx.accounts.vault_state.to_account_info(),
+        nft_account: ctx.accounts.position_nft_account.to_account_info(),
+        personal_position: ctx.accounts.personal_position.to_account_info(),
+        pool_state: ctx.accounts.pool_state.to_account_info(),
+        protocol_position: ctx.accounts.personal_position.to_account_info(),
+        token_vault_0: ctx.accounts.token_vault_0.to_account_info(),
+        token_vault_1: ctx.accounts.token_vault_1.to_account_info(),
+        tick_array_lower: ctx.accounts.tick_array_lower.to_account_info(),
+        tick_array_upper: ctx.accounts.tick_array_upper.to_account_info(),
+        recipient_token_account_0: recipient_0,
+        recipient_token_account_1: recipient_1,
+        token_program: ctx.accounts.token_program.to_account_info(),
+        token_program_2022: ctx.accounts.token_program_2022.to_account_info(),
+        memo_program: ctx.accounts.memo_program.to_account_info(),
+        vault_0_mint: ctx.accounts.vault_0_mint.to_account_info(),
+        vault_1_mint: ctx.accounts.vault_1_mint.to_account_info(),
+    };
+    let cpi_ctx = CpiContext::new_with_signer(
+        ctx.accounts.clmm_program.to_account_info(),
+        cpi_accounts,
+        vault_seeds,
+    )
+    .with_remaining_accounts(remaining);
+
+    // Raydium's decrease-liquidity instruction updates and pays all accrued fees.
+    // A zero liquidity delta collects fees without changing the position's liquidity.
+    cpi::decrease_liquidity_v2(cpi_ctx, 0, 0, 0)?;
+    msg!("Accrued CLMM fees collected into the Vault token accounts");
     Ok(())
 }

@@ -317,14 +317,17 @@ async function main() {
       tickArrayUpperStart,
       new BN(liquidity.toString()),
       new BN(amount0Max),
-      new BN(amount1Max)
+      new BN(amount1Max),
+      true
     )
     .accountsPartial({
       admin:               wallet.publicKey,
       vaultState:          vaultStatePDA,
       vaultTokenAccount:   vaultTokenAccountPDA,
-      vaultWsolAccount:    vaultWsolAccount,
-      wsolMint:            WSOL_MINT,
+      vaultSecondaryTokenAccount: vaultWsolAccount,
+      secondaryMint:       WSOL_MINT,
+      secondaryTokenProgram: TOKEN_PROGRAM_ID,
+      vaultPosition:       PublicKey.findProgramAddressSync([Buffer.from("clmm_position"), vaultStatePDA.toBuffer()], program.programId)[0],
       poolState:           poolState,
       positionNftMint:     positionNftMint.publicKey,
       positionNftAccount:  positionNftAccount,

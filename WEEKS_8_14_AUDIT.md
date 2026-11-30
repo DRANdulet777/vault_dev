@@ -1,39 +1,37 @@
-# Weeks 8–14 course audit
+# Weeks 8–14 course completion audit
 
-**Specification status:** the PDF is present in the WSL workspace, but the available command-line tools cannot extract its vector-rendered text. No OCR tools were installed. This update implements the concrete Week 8–11 gaps evidenced by the source and prior README; exact Weeks 12–14 requirements are expected in the user's next message and must be added before claiming full completion.
+The methodology PDF remains preserved in the repository workspace; no OCR tools were installed. Weeks 12–14 were implemented against the exact requirements supplied by the user.
 
-| Week | Repository evidence | Status |
+| Week | Work delivered | Verification |
 |---|---|---|
-| 8 | `initialize_user_position` creates user/vault PDAs; integration test now creates distinct cards for three users. | Implemented and Devnet-tested. |
-| 9 | `deposit` validates the matching card and checked-adds cumulative deposits; integration tests verify per-user totals. | Implemented and Devnet-tested. |
-| 10 | `withdraw` burns shares and returns assets; three-user integration exits all shares and checks vault and share balances are zero. | Implemented and Devnet-tested. |
-| 11 | Pool/position configuration and historical signatures are documented. Added a read-only evidence verifier and a Devnet-only, dry-run-by-default position builder. | Both historical signatures returned finalized; verifier confirmed pool and NFT mint accounts and their owners; position builder dry run passed. |
-| 12 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
-| 13 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
-| 14 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
+| 8 | Per-user `UserPosition` PDA and lifetime deposit tracking. | Devnet integration suite. |
+| 9 | Deposit/share accounting with checked arithmetic. | Devnet integration suite. |
+| 10 | Withdraw and full exit across three users. | Devnet integration suite; withdrawal guard also tested with a live CLMM position. |
+| 11 | Historical Raydium pool/position evidence and dry-run builder. | Historical signatures and account owners verified. |
+| 12 | Raydium CLMM CPI swap, second vault token account, administrator authorization, quote-based 1% minimum output. | Devnet swap succeeded; too-high minimum output rejected with Raydium error 6018. Pool price moved from 1.0000000000 to 0.9991227702. |
+| 13 | Admin-only CLMM position open, fee collection, close with minimum outputs, and deterministic active-position PDA. Withdrawals are blocked on chain while the position is active. | Devnet lifecycle and rebalancing completed. Fees collected in the narrow-range test: 33,873 VTB base units and 0 VTA. The narrow position closed with 30,533,493 VTB and 0 VTA returned. Price moved below the old range and a new range was opened around the new price. |
+| 14 | Static web interface with Phantom/Solflare connection, asset/share balances, deposit/withdraw, transaction links, and admin swap/open/collect/close controls. | TypeScript and JavaScript syntax checks pass; Devnet program paths are verified. A wallet browser session was not available in this shell, so browser signing was not automated here. |
 
-## Existing implementation notes
+## Key Devnet addresses
 
-- Weeks 8–10 share a single Anchor program and test suite in `week-08-10/`; the changes are attributed in the README by operation and test case.
-- The vault uses checked arithmetic for share conversions and aggregate accounting, rejects zero deposits/withdrawals and zero-rounded conversions, and authenticates CLMM administration against the stored vault admin.
-- Raydium CLMM open/close CPI entrypoints are in `week-08-10/programs/simple_vault/src/instructions/`. Week 11's recorded SDK transaction evidence is separate from these vault-managed CPI entrypoints.
-- The current README contains a list of proposed practice modifications (fee, pause, minimum deposit), but those are presented as exercises and are not treated as course requirements without the methodology PDF.
+- Program: `37PfigNAsLbR5tvELUntMGqXhtaYHufvtrP78ZbD2iW5`
+- Vault state: `55dZ8iQRi3ZWXUr5ZP3PpyLL5ZTFEsXDKsKCo19sxWMY`
+- Base VTB vault account: `GfiMHM4fLGSjQP8oKts6m1KyLCQWk4BaQ8TZxrcLvECv`
+- Secondary VTA vault account: `HL78Xv4HRpS4TDwyzwdS1dpabm4HKTgn3X6mjBQNGpgH`
+- Active replacement position NFT: `E3RGxifLXh5YPjbDKqHbUHC2dACrPN1xjGyAzfBW3N6X` (ticks `-1020..-660`)
+- Raydium pool: `HRZgYcmpFyz56j9zBXnbzBHPoe8YU7LLhapsSrZkXRY8`
 
-## Checks and evidence
+Detailed run instructions, architecture, transaction links, ranges, amounts, and checklist are in [week-14/README.md](week-14/README.md). Program and CPI details are in [week-08-10/README.md](week-08-10/README.md).
 
-- Initial Git status: branch `main`, tracking `origin/main`, no modifications; the supplied PDF was already untracked and has been preserved.
-- `anchor build`: passed after the account layout update; emitted existing Rust/Anchor macro warnings, including ambiguous instruction-handler glob re-exports, deprecated `AccountInfo::realloc`, and SBF syscall declarations in the local test build.
-- `npx tsc --noEmit`: passed after IDL regeneration.
-- `solana confirm -v <signature> --url devnet`: both Week 11 signatures returned successfully; the pool creation transaction was finalized at slot 525403764 (2026-11-23 15:40:32 +05:00). The position transaction also returned finalized/Status: Ok.
-- `yarn verify:week11` (network-enabled): passed; pool account and NFT mint account exist, owners are Raydium CLMM and Token-2022, and both recorded signatures are finalized.
-- `yarn week11:position`: dry run passed; verified token order, 60 tick spacing, calculated range prices, and built an unsigned transaction. It did not send a transaction.
-- `cargo test`: passed (1 unit test; 0 failures, 0 doc tests).
-- `yarn test` on Devnet after upgrading program: passed (7 integration tests; 0 failures). The suite created a fresh vault and exercised three depositors and full exit.
-- Devnet program upgrade signature: `QqG8MKH2Cc6Jo5wHqkhqbjmqN4uBcxaXbPXCb3NBZacekNVrcnZhFsWWPtRBdNn9TWM1BPt1Tx5TeGD5Skezs8J` for program `37PfigNAsLbR5tvELUntMGqXhtaYHufvtrP78ZbD2iW5`.
-- Representative integration signatures: initialize `5JmZYTx2TY9wqYcQPY6mTaC9WWnWYVDjyFjkwET4rdxTMKHTRx6Qqy1MoeFb8qneEsQNJk4PpH5Gnm7MYtsoVJSu`; deposit A `3Hi6neerWr5F4L4pHzcTnbpSMcDXPFLMrajfkupHqv6DQXBLwhGqfBo3S2eUxEXdLPCbkByppQDvzAcHaZCNBXGk`; deposit B `55Qq2NAHgYpKe3kQuZZ1zDBuymB8Kxx1tVeC6CPT6nT3KC45VUzaRpH1eXaKNTBcohAtPt8PJaMsfFREn3gRh1z2`; partial withdrawal `65rjNQoENfPyfeBT9isz5CxMhQ8g6Me9DCTJXLYsBAwyMFbu5ea3ukz7h83hWRd2PRygEef73697nPPwn4ksY2yM`.
+## Checks and limits
 
-## Remaining work
-
-1. Incorporate exact Weeks 12–14 requirements when supplied by the user.
-2. Confirm exact Weeks 8–11 methodology checklist entries against the readable PDF, without installing OCR tools.
-3. Commit the new implementation/docs and push after all requirements are addressed.
+- `anchor build`: passed after the final on-chain withdrawal guard.
+- `cargo test --lib`: 5 passed, including slippage-boundary tests.
+- `yarn tsc --noEmit --pretty false`: passed.
+- `node --input-type=module --check < ../week-14/app.js`: passed.
+- `yarn test` on Devnet: 7 passing after the final deployment.
+- `yarn verify:week12-14`: read-only Devnet account/signature verification; rerun after docs are finalized.
+- Final program upgrade: [TjbMMoK4Yw8kbHxPDBCax2wBNKqLkJDRXHfwxMTUpE4VcPKC8ffy8RFBguTKTaYTBQJ3pFjRkYPu2deUViuyCwf](https://explorer.solana.com/tx/TjbMMoK4Yw8kbHxPDBCax2wBNKqLkJDRXHfwxMTUpE4VcPKC8ffy8RFBguTKTaYTBQJ3pFjRkYPu2deUViuyCwf?cluster=devnet); the read-only verification passed against live accounts and all listed successful signatures, and confirmed the deliberate slippage transaction failed with error 6018.
+- Final Devnet snapshot: `135,935,093` raw VTB and `47,025,060` raw VTA in the Vault's liquid token accounts; the active position covers ticks `-1020..-660` at pool price `0.9208543526119617`.
+- The browser UI requires a local static server and a user wallet extension. No secret keys or seed phrases are included in this repository.
+- Git history currently shows one author. Each teammate must make their own contribution commit before submission; the README does not invent contributor names.

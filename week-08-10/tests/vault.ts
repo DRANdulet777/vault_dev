@@ -93,6 +93,7 @@ describe("simple_vault", () => {
   let vaultStatePDA: PublicKey;
   let vaultTokenAccountPDA: PublicKey;
   let shareMintPDA: PublicKey;
+  let vaultPositionPDA: PublicKey;
   let userAPositionPDA: PublicKey;
   let userBPositionPDA: PublicKey;
   let userCPositionPDA: PublicKey;
@@ -145,6 +146,10 @@ describe("simple_vault", () => {
     );
     [shareMintPDA] = PublicKey.findProgramAddressSync(
       [Buffer.from("share_mint"), tokenMint.toBuffer()],
+      program.programId
+    );
+    [vaultPositionPDA] = PublicKey.findProgramAddressSync(
+      [Buffer.from("clmm_position"), vaultStatePDA.toBuffer()],
       program.programId
     );
     [userAPositionPDA] = PublicKey.findProgramAddressSync(
@@ -237,6 +242,7 @@ describe("simple_vault", () => {
       .deposit(DEPOSIT_A)
       .accountsPartial({
         vaultState: vaultStatePDA,
+        vaultPosition: vaultPositionPDA,
         vaultTokenAccount: vaultTokenAccountPDA,
         shareMint: shareMintPDA,
         userTokenAccount: userATokenAccount,
@@ -275,6 +281,7 @@ describe("simple_vault", () => {
       .deposit(DEPOSIT_B)
       .accountsPartial({
         vaultState: vaultStatePDA,
+        vaultPosition: vaultPositionPDA,
         vaultTokenAccount: vaultTokenAccountPDA,
         shareMint: shareMintPDA,
         userTokenAccount: userBTokenAccount,
@@ -324,6 +331,7 @@ describe("simple_vault", () => {
       .withdraw(halfShares)
       .accountsPartial({
         vaultState: vaultStatePDA,
+        vaultPosition: vaultPositionPDA,
         vaultTokenAccount: vaultTokenAccountPDA,
         shareMint: shareMintPDA,
         userTokenAccount: userATokenAccount,
@@ -359,6 +367,7 @@ describe("simple_vault", () => {
       .deposit(DEPOSIT_C)
       .accountsPartial({
         vaultState: vaultStatePDA,
+        vaultPosition: vaultPositionPDA,
         vaultTokenAccount: vaultTokenAccountPDA,
         shareMint: shareMintPDA,
         userTokenAccount: userCTokenAccount,
@@ -383,6 +392,7 @@ describe("simple_vault", () => {
         .withdraw(new BN(shares.toString()))
         .accountsPartial({
           vaultState: vaultStatePDA,
+          vaultPosition: vaultPositionPDA,
           vaultTokenAccount: vaultTokenAccountPDA,
           shareMint: shareMintPDA,
           userTokenAccount: actor.token,

@@ -213,3 +213,11 @@ VaultState PDA  <--- token mint
 | User position | `['user_position', vault_state, user]` |
 
 > Тесты и сборку необходимо выполнить локально с установленным Anchor CLI 0.31.1, Solana CLI и Node/Yarn. Devnet-деплой и ссылки Explorer добавляются после успешного запуска.
+
+## Weeks 12–14 — Raydium CLMM and Liquidity Vault capstone
+
+The vault now has a second token account and admin-only Raydium CLMM CPI instructions for swaps, position opening, fee collection, and close/rebalance. Swap and close apply minimum-output protection. Deposits and withdrawals are rejected on chain while a position is active, keeping share accounting tied to liquid VTB. The Week 14 client supports Phantom/Solflare on Devnet, displays token/share balances and vault assets, and exposes user and admin actions with transaction status and Explorer links.
+
+See [the Week 14 README](../week-14/README.md) for launch steps, account architecture, Devnet addresses, verified transaction links, the selected range and returned amounts, and the team contribution checklist. Run `yarn verify:week12-14` in this directory to inspect live Devnet balances, active position details, and transaction statuses.
+
+The final program upgrade is [TjbMMoK4Yw8kbHxPDBCax2wBNKqLkJDRXHfwxMTUpE4VcPKC8ffy8RFBguTKTaYTBQJ3pFjRkYPu2deUViuyCwf](https://explorer.solana.com/tx/TjbMMoK4Yw8kbHxPDBCax2wBNKqLkJDRXHfwxMTUpE4VcPKC8ffy8RFBguTKTaYTBQJ3pFjRkYPu2deUViuyCwf?cluster=devnet). The Anchor Devnet suite passed all seven tests after that upgrade. The browser wallet flow is implemented but was not signed through a browser session in this shell.

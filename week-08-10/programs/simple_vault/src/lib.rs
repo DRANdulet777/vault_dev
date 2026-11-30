@@ -48,6 +48,7 @@ pub mod simple_vault {
 
     pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
         require!(amount > 0, VaultError::ZeroAmount);
+        require!(ctx.accounts.vault_position.data_is_empty(), VaultError::PositionActive);
 
         let vault = &ctx.accounts.vault_state;
 
@@ -119,6 +120,7 @@ pub mod simple_vault {
     /// Формула: tokens = shares * total_tokens / total_shares
     pub fn withdraw(ctx: Context<Withdraw>, shares_amount: u64) -> Result<()> {
         require!(shares_amount > 0, VaultError::ZeroAmount);
+        require!(ctx.accounts.vault_position.data_is_empty(), VaultError::PositionActive);
 
         let vault = &ctx.accounts.vault_state;
         require!(vault.total_shares > 0, VaultError::VaultEmpty);
@@ -175,6 +177,41 @@ pub mod simple_vault {
         Ok(())
     }
 
+    /// Create the Vault's associated token account for a second SPL/Token-2022 mint.
+    pub fn initialize_secondary_vault(ctx: Context<InitializeSecondaryVault>) -> Result<()> {
+        instructions::secondary_token::initialize_handler(ctx)
+    }
+
+    /// Admin-only funding path for the second token held for swaps and CLMM positions.
+    pub fn fund_secondary_vault(ctx: Context<FundSecondaryVault>, amount: u64) -> Result<()> {
+        instructions::secondary_token::fund_handler(ctx, amount)
+    }
+
+    /// Swap the base vault token for its configured secondary token through Raydium CLMM.
+    /// `expected_amount_out` must be quoted from current pool state by the client.
+    pub fn swap_raydium<'a, 'b, 'c: 'info, 'info>(
+        ctx: Context<'a, 'b, 'c, 'info, SwapRaydium<'info>>,
+        amount_in: u64,
+        expected_amount_out: u64,
+        slippage_bps: u16,
+        swap_base_to_secondary: bool,
+    ) -> Result<()> {
+        instructions::swap::handler(
+            ctx,
+            amount_in,
+            expected_amount_out,
+            slippage_bps,
+            swap_base_to_secondary,
+        )
+    }
+
+    /// Collect the accrued CLMM fees to both vault token accounts without removing liquidity.
+    pub fn collect_raydium_fees<'a, 'b, 'c: 'info, 'info>(
+        ctx: Context<'a, 'b, 'c, 'info, CloseRaydiumPosition<'info>>,
+    ) -> Result<()> {
+        instructions::close_position::collect_fees(ctx)
+    }
+
     /// Закрыть позицию в Raydium CLMM через CPI.
     /// Выводит всю ликвидность обратно в vault, сжигает position NFT.
     pub fn close_raydium_position<'a, 'b, 'c: 'info, 'info>(
@@ -197,6 +234,7 @@ pub mod simple_vault {
         liquidity: u128,
         amount_0_max: u64,
         amount_1_max: u64,
+        base_on_token_0: bool,
     ) -> Result<()> {
         instructions::open_position::handler(
             ctx,
@@ -207,6 +245,7 @@ pub mod simple_vault {
             liquidity,
             amount_0_max,
             amount_1_max,
+            base_on_token_0,
         )
     }
 }
@@ -293,6 +332,11 @@ pub struct Deposit<'info> {
     )]
     pub vault_state: Account<'info, VaultState>,
 
+    /// Deposits are paused while the share price cannot be derived from liquid base assets.
+    /// CHECK: Seeds bind the active-position marker to this vault.
+    #[account(seeds = [b"clmm_position", vault_state.key().as_ref()], bump)]
+    pub vault_position: UncheckedAccount<'info>,
+
     /// Vault token account — принимает токены
     #[account(
         mut,
@@ -352,6 +396,11 @@ pub struct Withdraw<'info> {
         bump = vault_state.bump,
     )]
     pub vault_state: Account<'info, VaultState>,
+
+    /// The deterministic active-position PDA must be uninitialized before withdrawals.
+    /// CHECK: Seeds bind this account to the vault; an empty account means no active position.
+    #[account(seeds = [b"clmm_position", vault_state.key().as_ref()], bump)]
+    pub vault_position: UncheckedAccount<'info>,
 
     /// Vault token account — отправляет токены пользователю
     #[account(
@@ -426,6 +475,20 @@ impl UserPosition {
     pub const LEN: usize = 8 + 32 + 32 + 8 + 1;
 }
 
+#[account]
+pub struct VaultClmmPosition {
+    pub vault: Pubkey,
+    pub pool: Pubkey,
+    pub nft_mint: Pubkey,
+    pub tick_lower: i32,
+    pub tick_upper: i32,
+    pub bump: u8,
+}
+
+impl VaultClmmPosition {
+    pub const LEN: usize = 8 + 32 + 32 + 32 + 4 + 4 + 1;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Errors
 // ─────────────────────────────────────────────────────────────────────────────
@@ -446,4 +509,14 @@ pub enum VaultError {
     Unauthorized,
     #[msg("tick_lower must be less than tick_upper")]
     InvalidTickRange,
+    #[msg("The pool must contain exactly the vault's base and secondary token mints")]
+    InvalidTokenPair,
+    #[msg("Slippage must be at most 10,000 basis points")]
+    InvalidSlippage,
+    #[msg("A Raydium pool account does not match the loaded pool")]
+    InvalidPoolAccount,
+    #[msg("Position NFT does not match the Vault's recorded active position")]
+    InvalidPosition,
+    #[msg("Withdrawals are disabled while the Vault has an active CLMM position")]
+    PositionActive,
 }

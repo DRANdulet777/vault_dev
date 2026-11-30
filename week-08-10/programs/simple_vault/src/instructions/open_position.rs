@@ -2,10 +2,10 @@ use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::Token;
 use anchor_spl::token_2022::Token2022;
-use anchor_spl::token_interface::{self, Approve, Mint, Revoke, TokenAccount};
+use anchor_spl::token_interface::{self, Approve, Mint, Revoke, TokenAccount, TokenInterface};
 use raydium_clmm_cpi::{cpi, states::PoolState};
 
-use crate::VaultState;
+use crate::{VaultClmmPosition, VaultError, VaultState};
 
 /// Открыть позицию в Raydium CLMM через CPI.
 ///
@@ -40,17 +40,26 @@ pub struct OpenRaydiumPosition<'info> {
     )]
     pub vault_token_account: InterfaceAccount<'info, TokenAccount>,
 
-    /// wSOL account принадлежащий vault PDA (создаётся перед вызовом)
-    /// CHECK: проверяется через token::mint = wsol_mint, token::authority = vault_state
+    /// Secondary token ATA belonging to the Vault PDA.
     #[account(
         mut,
-        token::mint = wsol_mint,
-        token::authority = vault_state,
+        associated_token::mint = secondary_mint,
+        associated_token::authority = vault_state,
+        associated_token::token_program = secondary_token_program,
     )]
-    pub vault_wsol_account: InterfaceAccount<'info, TokenAccount>,
+    pub vault_secondary_token_account: InterfaceAccount<'info, TokenAccount>,
 
-    /// wSOL mint: So11111111111111111111111111111111111111112
-    pub wsol_mint: InterfaceAccount<'info, Mint>,
+    pub secondary_mint: InterfaceAccount<'info, Mint>,
+    pub secondary_token_program: Interface<'info, TokenInterface>,
+
+    #[account(
+        init,
+        payer = admin,
+        space = VaultClmmPosition::LEN,
+        seeds = [b"clmm_position", vault_state.key().as_ref()],
+        bump,
+    )]
+    pub vault_position: Account<'info, VaultClmmPosition>,
 
     // ─── Raydium CLMM аккаунты ────────────────────────────────────────────
 
@@ -121,9 +130,10 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
     liquidity: u128,
     amount_0_max: u64,
     amount_1_max: u64,
+    base_on_token_0: bool,
 ) -> Result<()> {
     require!(tick_lower_index < tick_upper_index, crate::VaultError::InvalidTickRange);
-    require!(liquidity > 0, crate::VaultError::ZeroAmount);
+    require!(amount_0_max > 0 || amount_1_max > 0, crate::VaultError::ZeroAmount);
 
     let token_mint_key = ctx.accounts.vault_state.token_mint;
     let bump = ctx.accounts.vault_state.bump;
@@ -132,28 +142,31 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
     // Определяем: vault_token_account = token0 или token1?
     // Смотрим mint pool_vault_0: если совпадает с MyToken → token0, иначе → token1.
     let my_token_mint = ctx.accounts.vault_state.token_mint;
+    let secondary_mint = ctx.accounts.secondary_mint.key();
+    let pool_mint_1 = ctx.accounts.vault_1_mint.key();
     let pool_mint_0 = ctx.accounts.vault_0_mint.key();
+    let pair_matches = (pool_mint_0 == my_token_mint && pool_mint_1 == secondary_mint)
+        || (pool_mint_0 == secondary_mint && pool_mint_1 == my_token_mint);
+    require!(pair_matches, VaultError::InvalidTokenPair);
 
     let (token_account_0, token_account_1) = if pool_mint_0 == my_token_mint {
-        // MyToken = token0, wSOL = token1
         (
             ctx.accounts.vault_token_account.to_account_info(),
-            ctx.accounts.vault_wsol_account.to_account_info(),
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
         )
     } else {
-        // wSOL = token0, MyToken = token1
         (
-            ctx.accounts.vault_wsol_account.to_account_info(),
+            ctx.accounts.vault_secondary_token_account.to_account_info(),
             ctx.accounts.vault_token_account.to_account_info(),
         )
     };
 
     // Raydium transfers tokens using payer (admin) as authority.
     // Our vault accounts are owned by vault_state PDA → approve admin as delegate first.
-    let (my_token_max, wsol_max) = if pool_mint_0 == my_token_mint {
-        (amount_0_max, amount_1_max) // MyToken=token0, wSOL=token1
+    let (my_token_max, secondary_max) = if pool_mint_0 == my_token_mint {
+        (amount_0_max, amount_1_max)
     } else {
-        (amount_1_max, amount_0_max) // wSOL=token0, MyToken=token1
+        (amount_1_max, amount_0_max)
     };
 
     token_interface::approve(
@@ -171,18 +184,19 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
 
     token_interface::approve(
         CpiContext::new_with_signer(
-            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.secondary_token_program.to_account_info(),
             Approve {
-                to: ctx.accounts.vault_wsol_account.to_account_info(),
+                to: ctx.accounts.vault_secondary_token_account.to_account_info(),
                 delegate: ctx.accounts.admin.to_account_info(),
                 authority: ctx.accounts.vault_state.to_account_info(),
             },
             &[&[b"vault", token_mint_key.as_ref(), &[bump]]],
         ),
-        wsol_max,
+        secondary_max,
     )?;
 
-    let remaining = ctx.remaining_accounts.to_vec();
+    let mut remaining = vec![ctx.accounts.tick_array_bitmap.to_account_info()];
+    remaining.extend_from_slice(ctx.remaining_accounts);
 
     let cpi_accounts = cpi::accounts::OpenPositionWithToken22Nft {
         payer: ctx.accounts.admin.to_account_info(),
@@ -224,7 +238,7 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
         amount_0_max,
         amount_1_max,
         true,        // with_metadata
-        Some(false), // base_flag: использовать amount_1 как базу
+        Some(base_on_token_0),
     )?;
 
     // Revoke delegation after CPI
@@ -241,14 +255,22 @@ pub fn handler<'a, 'b, 'c: 'info, 'info>(
 
     token_interface::revoke(
         CpiContext::new_with_signer(
-            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.secondary_token_program.to_account_info(),
             Revoke {
-                source: ctx.accounts.vault_wsol_account.to_account_info(),
+                source: ctx.accounts.vault_secondary_token_account.to_account_info(),
                 authority: ctx.accounts.vault_state.to_account_info(),
             },
             &[&[b"vault", token_mint_key.as_ref(), &[bump]]],
         ),
     )?;
+
+    let position = &mut ctx.accounts.vault_position;
+    position.vault = ctx.accounts.vault_state.key();
+    position.pool = ctx.accounts.pool_state.key();
+    position.nft_mint = ctx.accounts.position_nft_mint.key();
+    position.tick_lower = tick_lower_index;
+    position.tick_upper = tick_upper_index;
+    position.bump = ctx.bumps.vault_position;
 
     msg!(
         "Position opened: tick_lower={}, tick_upper={}, liquidity={}",
