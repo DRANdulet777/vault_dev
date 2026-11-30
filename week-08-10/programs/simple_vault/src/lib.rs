@@ -6,6 +6,50 @@ use instructions::*;
 
 declare_id!("37PfigNAsLbR5tvELUntMGqXhtaYHufvtrP78ZbD2iW5");
 
+/// Calculate shares against observed SPL balances, not cached counters that
+/// may miss unsolicited transfers to the vault's deterministic token account.
+fn shares_for_deposit(amount: u64, assets_before: u64, shares_before: u64) -> Result<u64> {
+    require!(amount > 0, VaultError::ZeroAmount);
+    if shares_before == 0 {
+        return Ok(amount);
+    }
+
+    require!(assets_before > 0, VaultError::VaultEmpty);
+    let shares = (amount as u128)
+        .checked_mul(shares_before as u128)
+        .and_then(|value| value.checked_div(assets_before as u128))
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or(VaultError::MathOverflow)?;
+    require!(shares > 0, VaultError::SharesTooSmall);
+    Ok(shares)
+}
+
+/// Calculate pro-rata output from live token-account and mint values.
+fn tokens_for_withdrawal(
+    shares: u64,
+    assets_before: u64,
+    shares_before: u64,
+    user_shares: u64,
+) -> Result<u64> {
+    require!(shares > 0, VaultError::ZeroAmount);
+    require!(
+        shares <= user_shares && shares <= shares_before,
+        VaultError::InsufficientShares
+    );
+    require!(
+        shares_before > 0 && assets_before > 0,
+        VaultError::VaultEmpty
+    );
+
+    let tokens = (shares as u128)
+        .checked_mul(assets_before as u128)
+        .and_then(|value| value.checked_div(shares_before as u128))
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or(VaultError::MathOverflow)?;
+    require!(tokens > 0, VaultError::WithdrawTooSmall);
+    Ok(tokens)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Program entry points
 // ─────────────────────────────────────────────────────────────────────────────
@@ -32,9 +76,8 @@ pub mod simple_vault {
 
     /// Пользователь вносит `amount` токенов → получает shares.
     ///
-    /// Формула:
-    ///   Первый депозит:       shares = amount  (1:1)
-    ///   Последующие депозиты: shares = amount * total_shares / total_tokens
+    /// First deposit: one raw share unit per raw token unit. Later deposits use
+    /// the observed token-account balance and actual share-mint supply.
     /// Создать персональную карточку пользователя (PDA) для данного vault.
     pub fn initialize_user_position(ctx: Context<InitializeUserPosition>) -> Result<()> {
         let position = &mut ctx.accounts.user_position;
@@ -48,22 +91,26 @@ pub mod simple_vault {
 
     pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
         require!(amount > 0, VaultError::ZeroAmount);
-        require!(ctx.accounts.vault_position.data_is_empty(), VaultError::PositionActive);
+        require!(
+            ctx.accounts.vault_position.data_is_empty(),
+            VaultError::PositionActive
+        );
 
-        let vault = &ctx.accounts.vault_state;
-
-        // Рассчитать количество shares
-        let shares = if vault.total_shares == 0 || vault.total_tokens == 0 {
-            amount // первый депозит: 1 share = 1 token
-        } else {
-            (amount as u128)
-                .checked_mul(vault.total_shares as u128)
-                .and_then(|v| v.checked_div(vault.total_tokens as u128))
-                .and_then(|v| u64::try_from(v).ok())
-                .ok_or(VaultError::MathOverflow)?
-        };
-
-        require!(shares > 0, VaultError::SharesTooSmall);
+        let assets_before = ctx.accounts.vault_token_account.amount;
+        let shares_before = ctx.accounts.share_mint.supply;
+        let shares = shares_for_deposit(amount, assets_before, shares_before)?;
+        let deposited_amount = ctx
+            .accounts
+            .user_position
+            .deposited_amount
+            .checked_add(amount)
+            .ok_or(VaultError::MathOverflow)?;
+        let _assets_after = assets_before
+            .checked_add(amount)
+            .ok_or(VaultError::MathOverflow)?;
+        let _shares_after = shares_before
+            .checked_add(shares)
+            .ok_or(VaultError::MathOverflow)?;
 
         // 1. CPI: transfer tokens user → vault_token_account
         token::transfer(
@@ -80,7 +127,11 @@ pub mod simple_vault {
 
         // 2. CPI: mint_to shares → user_share_account
         let token_mint_key = ctx.accounts.vault_state.token_mint;
-        let seeds = &[b"vault".as_ref(), token_mint_key.as_ref(), &[ctx.accounts.vault_state.bump]];
+        let seeds = &[
+            b"vault".as_ref(),
+            token_mint_key.as_ref(),
+            &[ctx.accounts.vault_state.bump],
+        ];
         let signer = &[&seeds[..]];
 
         token::mint_to(
@@ -96,47 +147,62 @@ pub mod simple_vault {
             shares,
         )?;
 
-        // 3. Обновить состояние vault
+        // Refresh after the token-program CPIs. These observed values also
+        // reconcile unsolicited transfers into the deterministic vault account.
+        ctx.accounts.vault_token_account.reload()?;
+        ctx.accounts.share_mint.reload()?;
+
+        // 3. Keep cached totals equal to the token program's source of truth.
         let vault = &mut ctx.accounts.vault_state;
-        vault.total_tokens = vault.total_tokens.checked_add(amount).ok_or(VaultError::MathOverflow)?;
-        vault.total_shares = vault.total_shares.checked_add(shares).ok_or(VaultError::MathOverflow)?;
+        vault.total_tokens = ctx.accounts.vault_token_account.amount;
+        vault.total_shares = ctx.accounts.share_mint.supply;
 
         // Preserve a user's lifetime contribution separately from aggregate vault totals.
         let position = &mut ctx.accounts.user_position;
-        position.deposited_amount = position
-            .deposited_amount
-            .checked_add(amount)
-            .ok_or(VaultError::MathOverflow)?;
+        position.deposited_amount = deposited_amount;
 
         msg!(
             "Deposit: {} tokens → {} shares (user_deposited={}, total_tokens={}, total_shares={})",
-            amount, shares, position.deposited_amount, vault.total_tokens, vault.total_shares
+            amount,
+            shares,
+            position.deposited_amount,
+            vault.total_tokens,
+            vault.total_shares
         );
         Ok(())
     }
 
     /// Пользователь сжигает `shares_amount` shares → получает токены обратно.
     ///
-    /// Формула: tokens = shares * total_tokens / total_shares
+    /// Price shares from the actual SPL balance and mint supply, then burn the
+    /// user's shares and transfer tokens with the vault PDA as authority.
     pub fn withdraw(ctx: Context<Withdraw>, shares_amount: u64) -> Result<()> {
         require!(shares_amount > 0, VaultError::ZeroAmount);
-        require!(ctx.accounts.vault_position.data_is_empty(), VaultError::PositionActive);
+        require!(
+            ctx.accounts.vault_position.data_is_empty(),
+            VaultError::PositionActive
+        );
 
-        let vault = &ctx.accounts.vault_state;
-        require!(vault.total_shares > 0, VaultError::VaultEmpty);
-
-        // Рассчитать количество токенов к возврату
-        let tokens_out = (shares_amount as u128)
-            .checked_mul(vault.total_tokens as u128)
-            .and_then(|v| v.checked_div(vault.total_shares as u128))
-            .and_then(|v| u64::try_from(v).ok())
-            .ok_or(VaultError::MathOverflow)?;
-
-        require!(tokens_out > 0, VaultError::WithdrawTooSmall);
+        let assets_before = ctx.accounts.vault_token_account.amount;
+        let shares_before = ctx.accounts.share_mint.supply;
+        let tokens_out = tokens_for_withdrawal(
+            shares_amount,
+            assets_before,
+            shares_before,
+            ctx.accounts.user_share_account.amount,
+        )?;
+        require!(
+            tokens_out <= assets_before,
+            VaultError::InsufficientVaultLiquidity
+        );
 
         // 1. CPI: burn shares from user_share_account
         let token_mint_key = ctx.accounts.vault_state.token_mint;
-        let seeds = &[b"vault".as_ref(), token_mint_key.as_ref(), &[ctx.accounts.vault_state.bump]];
+        let seeds = &[
+            b"vault".as_ref(),
+            token_mint_key.as_ref(),
+            &[ctx.accounts.vault_state.bump],
+        ];
         let signer = &[&seeds[..]];
 
         token::burn(
@@ -165,14 +231,20 @@ pub mod simple_vault {
             tokens_out,
         )?;
 
-        // 3. Обновить состояние vault
+        ctx.accounts.vault_token_account.reload()?;
+        ctx.accounts.share_mint.reload()?;
+
+        // Reconcile cached counters to the SPL accounts after both CPIs.
         let vault = &mut ctx.accounts.vault_state;
-        vault.total_tokens = vault.total_tokens.checked_sub(tokens_out).ok_or(VaultError::MathOverflow)?;
-        vault.total_shares = vault.total_shares.checked_sub(shares_amount).ok_or(VaultError::MathOverflow)?;
+        vault.total_tokens = ctx.accounts.vault_token_account.amount;
+        vault.total_shares = ctx.accounts.share_mint.supply;
 
         msg!(
             "Withdraw: {} shares → {} tokens (total_tokens={}, total_shares={})",
-            shares_amount, tokens_out, vault.total_tokens, vault.total_shares
+            shares_amount,
+            tokens_out,
+            vault.total_tokens,
+            vault.total_shares
         );
         Ok(())
     }
@@ -281,7 +353,7 @@ pub struct InitializeVault<'info> {
     #[account(
         init,
         payer = admin,
-        mint::decimals = 6,
+        mint::decimals = token_mint.decimals,
         mint::authority = vault_state,
         seeds = [b"share_mint", token_mint.key().as_ref()],
         bump,
@@ -450,13 +522,13 @@ pub struct Withdraw<'info> {
 #[account]
 #[derive(Default)]
 pub struct VaultState {
-    pub admin: Pubkey,              // 32
-    pub token_mint: Pubkey,         // 32  — SPL-токен принимаемый vault'ом
-    pub vault_token_account: Pubkey,// 32  — PDA хранящий токены
-    pub share_mint: Pubkey,         // 32  — mint для shares
-    pub total_tokens: u64,          // 8   — всего токенов в vault
-    pub total_shares: u64,          // 8   — всего выпущенных shares
-    pub bump: u8,                   // 1   — bump vault PDA
+    pub admin: Pubkey,               // 32
+    pub token_mint: Pubkey,          // 32  — SPL-токен принимаемый vault'ом
+    pub vault_token_account: Pubkey, // 32  — PDA хранящий токены
+    pub share_mint: Pubkey,          // 32  — mint для shares
+    pub total_tokens: u64,           // 8   — всего токенов в vault
+    pub total_shares: u64,           // 8   — всего выпущенных shares
+    pub bump: u8,                    // 1   — bump vault PDA
 }
 
 impl VaultState {
@@ -465,10 +537,10 @@ impl VaultState {
 
 #[account]
 pub struct UserPosition {
-    pub vault: Pubkey,             // 32 — vault, к которому относится карточка
-    pub user: Pubkey,              // 32 — владелец карточки
-    pub deposited_amount: u64,      // 8 — совокупные исторические депозиты пользователя
-    pub bump: u8,                  // 1 — bump PDA
+    pub vault: Pubkey,         // 32 — vault, к которому относится карточка
+    pub user: Pubkey,          // 32 — владелец карточки
+    pub deposited_amount: u64, // 8 — совокупные исторические депозиты пользователя
+    pub bump: u8,              // 1 — bump PDA
 }
 
 impl UserPosition {
@@ -519,4 +591,45 @@ pub enum VaultError {
     InvalidPosition,
     #[msg("Withdrawals are disabled while the Vault has an active CLMM position")]
     PositionActive,
+    #[msg("The signer does not hold enough shares for this withdrawal")]
+    InsufficientShares,
+    #[msg("The vault token account does not have the calculated withdrawal amount")]
+    InsufficientVaultLiquidity,
+}
+
+#[cfg(test)]
+mod vault_math_tests {
+    use super::*;
+
+    #[test]
+    fn first_deposit_mints_one_raw_share_per_raw_token() {
+        assert_eq!(shares_for_deposit(25, 0, 0).unwrap(), 25);
+    }
+
+    #[test]
+    fn deposit_uses_observed_assets_after_yield_or_donation() {
+        // 1,000 shares back 1,100 tokens; a 110-token deposit gets 100 shares.
+        assert_eq!(shares_for_deposit(110, 1_100, 1_000).unwrap(), 100);
+    }
+
+    #[test]
+    fn deposit_rejects_zero_and_share_dust() {
+        assert!(shares_for_deposit(0, 1_000, 1_000).is_err());
+        assert!(shares_for_deposit(1, 1_000_000, 1).is_err());
+    }
+
+    #[test]
+    fn withdrawal_is_pro_rata_and_last_share_gets_rounding_remainder() {
+        assert_eq!(tokens_for_withdrawal(3, 10, 6, 3).unwrap(), 5);
+        assert_eq!(tokens_for_withdrawal(1, 10, 3, 1).unwrap(), 3);
+        assert_eq!(tokens_for_withdrawal(3, 10, 3, 3).unwrap(), 10);
+    }
+
+    #[test]
+    fn withdrawal_rejects_zero_insufficient_shares_and_empty_backing() {
+        assert!(tokens_for_withdrawal(0, 10, 10, 10).is_err());
+        assert!(tokens_for_withdrawal(11, 10, 10, 11).is_err());
+        assert!(tokens_for_withdrawal(2, 10, 10, 1).is_err());
+        assert!(tokens_for_withdrawal(1, 0, 10, 1).is_err());
+    }
 }

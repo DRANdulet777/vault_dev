@@ -16,6 +16,7 @@ import {
   createAccount,
   mintTo,
   getAccount,
+  createTransferInstruction,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
 import {
@@ -234,6 +235,37 @@ describe("simple_vault", () => {
     console.log("  ✓ Three users have separate cards with zero deposited amount");
   });
 
+  it("rejects a zero deposit without changing balances or accounting", async () => {
+    let failure: any;
+    try {
+      await program.methods.deposit(new BN(0)).accountsPartial({
+        vaultState: vaultStatePDA, vaultPosition: vaultPositionPDA,
+        vaultTokenAccount: vaultTokenAccountPDA, shareMint: shareMintPDA,
+        userTokenAccount: userATokenAccount, userShareAccount: userAShareAccount,
+        userPosition: userAPositionPDA, user: userA.publicKey, tokenProgram: TOKEN_PROGRAM_ID,
+      }).signers([userA]).rpc();
+    } catch (error) { failure = error; }
+    assert.equal(failure?.error?.errorCode?.code, "ZeroAmount");
+    assert.equal((await tokenBalance(connection, userATokenAccount)).toString(), "1000000000");
+    assert.equal((await tokenBalance(connection, vaultTokenAccountPDA)).toString(), "0");
+    assert.equal((await tokenBalance(connection, userAShareAccount)).toString(), "0");
+  });
+
+  it("rejects another wallet's token account as the deposit source", async () => {
+    let failure: any;
+    try {
+      await program.methods.deposit(new BN(1)).accountsPartial({
+        vaultState: vaultStatePDA, vaultPosition: vaultPositionPDA,
+        vaultTokenAccount: vaultTokenAccountPDA, shareMint: shareMintPDA,
+        userTokenAccount: userBTokenAccount, userShareAccount: userAShareAccount,
+        userPosition: userAPositionPDA, user: userA.publicKey, tokenProgram: TOKEN_PROGRAM_ID,
+      }).signers([userA]).rpc();
+    } catch (error) { failure = error; }
+    assert.equal(failure?.error?.errorCode?.code, "ConstraintTokenOwner");
+    assert.equal((await tokenBalance(connection, vaultTokenAccountPDA)).toString(), "0");
+    assert.equal((await tokenBalance(connection, userAShareAccount)).toString(), "0");
+  });
+
   // ─── 3. UserA deposit 100 ──────────────────────────────────────────────────
   it("deposit: UserA вносит 100 токенов → получает 100 shares (1:1 первый депозит)", async () => {
     const balanceBefore = await tokenBalance(connection, userATokenAccount);
@@ -360,6 +392,52 @@ describe("simple_vault", () => {
     console.log(`  ✓ Вывод корректен: получено ${tokensReceived} токенов за ${halfShares} shares`);
   });
 
+  it("uses the observed vault balance when a third party donates tokens", async () => {
+    // A direct SPL transfer does not call the program and therefore leaves its
+    // cached totals unchanged. Share pricing must still include the donated value.
+    const donation = new BN(100 * 10 ** TOKEN_DECIMALS);
+    const transfer = new Transaction().add(createTransferInstruction(
+      userCTokenAccount, vaultTokenAccountPDA, userC.publicKey, BigInt(donation.toString()),
+    ));
+    await provider.sendAndConfirm(transfer, [userC]);
+
+    await program.methods.deposit(new BN(25 * 10 ** TOKEN_DECIMALS)).accountsPartial({
+      vaultState: vaultStatePDA, vaultPosition: vaultPositionPDA,
+      vaultTokenAccount: vaultTokenAccountPDA, shareMint: shareMintPDA,
+      userTokenAccount: userCTokenAccount, userShareAccount: userCShareAccount,
+      userPosition: userCPositionPDA, user: userC.publicKey, tokenProgram: TOKEN_PROGRAM_ID,
+    }).signers([userC]).rpc();
+
+    const sharesC = await tokenBalance(connection, userCShareAccount);
+    const vault = await program.account.vaultState.fetch(vaultStatePDA);
+    assert.equal(sharesC.toString(), "12500000");
+    assert.equal(vault.totalTokens.toString(), "225000000");
+    assert.equal(vault.totalShares.toString(), "112500000");
+    assert.equal((await tokenBalance(connection, vaultTokenAccountPDA)).toString(), vault.totalTokens.toString());
+  });
+
+  it("rejects zero and over-balance withdrawals before burning shares", async () => {
+    const sharesBefore = await tokenBalance(connection, userAShareAccount);
+    const vaultBefore = await tokenBalance(connection, vaultTokenAccountPDA);
+    for (const [requested, expectedCode] of [
+      [new BN(0), "ZeroAmount"],
+      [new BN(sharesBefore.toString()).addn(1), "InsufficientShares"],
+    ] as const) {
+      let failure: any;
+      try {
+        await program.methods.withdraw(requested).accountsPartial({
+          vaultState: vaultStatePDA, vaultPosition: vaultPositionPDA,
+          vaultTokenAccount: vaultTokenAccountPDA, shareMint: shareMintPDA,
+          userTokenAccount: userATokenAccount, userShareAccount: userAShareAccount,
+          user: userA.publicKey, tokenProgram: TOKEN_PROGRAM_ID,
+        }).signers([userA]).rpc();
+      } catch (error) { failure = error; }
+      assert.equal(failure?.error?.errorCode?.code, expectedCode);
+    }
+    assert.equal((await tokenBalance(connection, userAShareAccount)).toString(), sharesBefore.toString());
+    assert.equal((await tokenBalance(connection, vaultTokenAccountPDA)).toString(), vaultBefore.toString());
+  });
+
   // ─── 6. Three-user lifecycle ───────────────────────────────────────────────
   it("три пользователя вносят средства и полностью выходят без остатка в vault", async () => {
     const DEPOSIT_C = new BN(25 * 10 ** TOKEN_DECIMALS);
@@ -434,7 +512,7 @@ describe("simple_vault", () => {
     );
     assert.equal(
       (await program.account.userPosition.fetch(userCPositionPDA)).depositedAmount.toString(),
-      (25 * 10 ** TOKEN_DECIMALS).toString(),
+      (50 * 10 ** TOKEN_DECIMALS).toString(),
     );
   });
 });
