@@ -25,4 +25,6 @@ yarn verify:week11
 
 The read-only script checks that the pool and NFT mint accounts exist on Devnet, reports their owning programs, and checks both transaction signatures against Devnet transaction history. It needs outbound RPC access but no wallet or funds.
 
+The original position workflow is reproducible with `week-08-10/scripts/open-week11-position.ts`. It reads a Solana CLI keypair from `~/.config/solana/id.json` (or `SOLANA_KEYPAIR`), verifies the Devnet pool's token order and tick spacing, and builds the same 0.1 VTB position in ticks -1080..900. Run `yarn week11:position` for a dry run; the script sends nothing unless `SEND=1` is set. Setting `SEND=1` opens a **new** position and spends Devnet SOL/tokens, so it must not be used to repeat historical setup merely to verify the recorded position.
+
 The existing scripts in `raydium-sdk-V2-demo` were inspected as an external reference only; no unrelated demo files or credentials were copied into this repository.
