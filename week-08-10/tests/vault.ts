@@ -74,6 +74,7 @@ describe("simple_vault", () => {
   const admin = (provider.wallet as anchor.Wallet).payer;
   const userA = Keypair.generate();
   const userB = Keypair.generate();
+  const userC = Keypair.generate();
 
   // SPL-токен для практики (создаём сами)
   let tokenMint: PublicKey;
@@ -81,10 +82,12 @@ describe("simple_vault", () => {
   // Токен-аккаунты пользователей
   let userATokenAccount: PublicKey;
   let userBTokenAccount: PublicKey;
+  let userCTokenAccount: PublicKey;
 
   // Share-аккаунты пользователей
   let userAShareAccount: PublicKey;
   let userBShareAccount: PublicKey;
+  let userCShareAccount: PublicKey;
 
   // PDAs
   let vaultStatePDA: PublicKey;
@@ -92,6 +95,7 @@ describe("simple_vault", () => {
   let shareMintPDA: PublicKey;
   let userAPositionPDA: PublicKey;
   let userBPositionPDA: PublicKey;
+  let userCPositionPDA: PublicKey;
 
   // Количество токенов (decimals = 6, как USDC)
   const TOKEN_DECIMALS = 6;
@@ -105,6 +109,7 @@ describe("simple_vault", () => {
     // Финансируем пользователей переводом от admin (devnet airdrop имеет rate limit)
     await fundFromAdmin(provider, admin, userA.publicKey);
     await fundFromAdmin(provider, admin, userB.publicKey);
+    await fundFromAdmin(provider, admin, userC.publicKey);
 
     // Создаём тестовый SPL-токен (admin = mint authority)
     tokenMint = await createMint(
@@ -119,10 +124,12 @@ describe("simple_vault", () => {
     // Создаём токен-аккаунты для пользователей
     userATokenAccount = await createAccount(connection, admin, tokenMint, userA.publicKey);
     userBTokenAccount = await createAccount(connection, admin, tokenMint, userB.publicKey);
+    userCTokenAccount = await createAccount(connection, admin, tokenMint, userC.publicKey);
 
     // Минтим начальные токены пользователям
     await mintTo(connection, admin, tokenMint, userATokenAccount, admin, 1000 * 10 ** TOKEN_DECIMALS);
     await mintTo(connection, admin, tokenMint, userBTokenAccount, admin, 1000 * 10 ** TOKEN_DECIMALS);
+    await mintTo(connection, admin, tokenMint, userCTokenAccount, admin, 1000 * 10 ** TOKEN_DECIMALS);
 
     console.log(`  UserA token balance: 1000`);
     console.log(`  UserB token balance: 1000`);
@@ -146,6 +153,10 @@ describe("simple_vault", () => {
     );
     [userBPositionPDA] = PublicKey.findProgramAddressSync(
       [Buffer.from("user_position"), vaultStatePDA.toBuffer(), userB.publicKey.toBuffer()],
+      program.programId
+    );
+    [userCPositionPDA] = PublicKey.findProgramAddressSync(
+      [Buffer.from("user_position"), vaultStatePDA.toBuffer(), userC.publicKey.toBuffer()],
       program.programId
     );
 
@@ -186,13 +197,18 @@ describe("simple_vault", () => {
     // Теперь создаём share-аккаунты пользователей (share_mint уже существует)
     userAShareAccount = await createAccount(connection, admin, shareMintPDA, userA.publicKey);
     userBShareAccount = await createAccount(connection, admin, shareMintPDA, userB.publicKey);
+    userCShareAccount = await createAccount(connection, admin, shareMintPDA, userC.publicKey);
 
     console.log(`  ✓ VaultState.totalTokens = 0, totalShares = 0`);
   });
 
   // ─── 2. User cards ────────────────────────────────────────────────────────
   it("initialize_user_position: создаёт отдельную карточку PDA для каждого пользователя", async () => {
-    for (const [user, positionPDA] of [[userA, userAPositionPDA], [userB, userBPositionPDA]] as const) {
+    for (const [user, positionPDA] of [
+      [userA, userAPositionPDA],
+      [userB, userBPositionPDA],
+      [userC, userCPositionPDA],
+    ] as const) {
       await program.methods
         .initializeUserPosition()
         .accountsPartial({
@@ -210,7 +226,7 @@ describe("simple_vault", () => {
       assert.equal(position.depositedAmount.toString(), "0");
     }
     assert.notEqual(userAPositionPDA.toBase58(), userBPositionPDA.toBase58());
-    console.log("  ✓ Two users have separate cards with zero deposited amount");
+    console.log("  ✓ Three users have separate cards with zero deposited amount");
   });
 
   // ─── 3. UserA deposit 100 ──────────────────────────────────────────────────
@@ -225,6 +241,7 @@ describe("simple_vault", () => {
         shareMint: shareMintPDA,
         userTokenAccount: userATokenAccount,
         userShareAccount: userAShareAccount,
+        userPosition: userAPositionPDA,
         user: userA.publicKey,
         tokenProgram: TOKEN_PROGRAM_ID,
       })
@@ -246,6 +263,8 @@ describe("simple_vault", () => {
     assert.equal(vault.totalTokens.toString(), DEPOSIT_A.toString());
     assert.equal(vault.totalShares.toString(), DEPOSIT_A.toString());
     assert.equal(balanceBefore - balanceAfter, BigInt(DEPOSIT_A.toString()));
+    const position = await program.account.userPosition.fetch(userAPositionPDA);
+    assert.equal(position.depositedAmount.toString(), DEPOSIT_A.toString());
 
     console.log(`  ✓ shares = tokens (первый депозит 1:1)`);
   });
@@ -260,6 +279,7 @@ describe("simple_vault", () => {
         shareMint: shareMintPDA,
         userTokenAccount: userBTokenAccount,
         userShareAccount: userBShareAccount,
+        userPosition: userBPositionPDA,
         user: userB.publicKey,
         tokenProgram: TOKEN_PROGRAM_ID,
       })
@@ -280,6 +300,8 @@ describe("simple_vault", () => {
     assert.equal(sharesBofB.toString(), DEPOSIT_B.toString());
     assert.equal(vault.totalTokens.toString(), DEPOSIT_A.add(DEPOSIT_B).toString());
     assert.equal(vault.totalShares.toString(), DEPOSIT_A.add(DEPOSIT_B).toString());
+    const positionB = await program.account.userPosition.fetch(userBPositionPDA);
+    assert.equal(positionB.depositedAmount.toString(), DEPOSIT_B.toString());
 
     // UserA владеет 100/150 = 66.7% vault, UserB — 50/150 = 33.3%
     const sharesA = await tokenBalance(connection, userAShareAccount);
@@ -330,33 +352,79 @@ describe("simple_vault", () => {
     console.log(`  ✓ Вывод корректен: получено ${tokensReceived} токенов за ${halfShares} shares`);
   });
 
-  // ─── 5. Финальная проверка долей ───────────────────────────────────────────
-  it("итог: доли рассчитаны корректно после всех операций", async () => {
+  // ─── 6. Three-user lifecycle ───────────────────────────────────────────────
+  it("три пользователя вносят средства и полностью выходят без остатка в vault", async () => {
+    const DEPOSIT_C = new BN(25 * 10 ** TOKEN_DECIMALS);
+    await program.methods
+      .deposit(DEPOSIT_C)
+      .accountsPartial({
+        vaultState: vaultStatePDA,
+        vaultTokenAccount: vaultTokenAccountPDA,
+        shareMint: shareMintPDA,
+        userTokenAccount: userCTokenAccount,
+        userShareAccount: userCShareAccount,
+        userPosition: userCPositionPDA,
+        user: userC.publicKey,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([userC])
+      .rpc();
+
+    const actors = [
+      { user: userA, token: userATokenAccount, shares: userAShareAccount, position: userAPositionPDA },
+      { user: userB, token: userBTokenAccount, shares: userBShareAccount, position: userBPositionPDA },
+      { user: userC, token: userCTokenAccount, shares: userCShareAccount, position: userCPositionPDA },
+    ];
+
+    for (const actor of actors) {
+      const shares = await tokenBalance(connection, actor.shares);
+      if (shares === BigInt(0)) continue;
+      await program.methods
+        .withdraw(new BN(shares.toString()))
+        .accountsPartial({
+          vaultState: vaultStatePDA,
+          vaultTokenAccount: vaultTokenAccountPDA,
+          shareMint: shareMintPDA,
+          userTokenAccount: actor.token,
+          userShareAccount: actor.shares,
+          user: actor.user.publicKey,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([actor.user])
+        .rpc();
+    }
+
+    const vault = await program.account.vaultState.fetch(vaultStatePDA);
+    assert.equal(vault.totalTokens.toString(), "0");
+    assert.equal(vault.totalShares.toString(), "0");
+    assert.equal((await tokenBalance(connection, vaultTokenAccountPDA)).toString(), "0");
+    for (const actor of actors) {
+      assert.equal((await tokenBalance(connection, actor.shares)).toString(), "0");
+    }
+  });
+
+  // ─── 7. Final accounting check ─────────────────────────────────────────────
+  it("per-user cards retain cumulative deposits after withdrawal", async () => {
     const sharesA = await tokenBalance(connection, userAShareAccount);
     const sharesB = await tokenBalance(connection, userBShareAccount);
     const vault = await program.account.vaultState.fetch(vaultStatePDA);
     const vaultBal = await tokenBalance(connection, vaultTokenAccountPDA);
-
-    const total = BigInt(vault.totalShares.toString());
-    const pctA = Number(sharesA) / Number(total) * 100;
-    const pctB = Number(sharesB) / Number(total) * 100;
-
-    console.log(`\n=== Финальное состояние ===`);
-    console.log(`  Vault tokens (chain):  ${vaultBal}`);
-    console.log(`  Vault totalTokens:     ${vault.totalTokens}`);
-    console.log(`  Vault totalShares:     ${vault.totalShares}`);
-    console.log(`  UserA shares: ${sharesA} (${pctA.toFixed(1)}%)`);
-    console.log(`  UserB shares: ${sharesB} (${pctB.toFixed(1)}%)`);
-
-    // UserA: 50 shares, UserB: 50 shares → каждый по 50%
-    // Vault: 100 tokens (50 от A вывел, осталось 50 A + 50 B)
-    assert.equal(sharesA.toString(), sharesB.toString(), "A и B должны иметь равные доли");
-    assert.equal(vault.totalTokens.toString(), vault.totalShares.toString(), "1:1 ratio сохранён");
-
-    // Vault token account должен точно совпадать с totalTokens
-    assert.equal(vaultBal.toString(), vault.totalTokens.toString(), "on-chain баланс = state");
-
-    console.log(`  ✓ UserA = UserB = 50% vault`);
-    console.log(`  ✓ on-chain баланс совпадает с vault state`);
+    assert.equal(sharesA.toString(), "0");
+    assert.equal(sharesB.toString(), "0");
+    assert.equal(vault.totalTokens.toString(), "0");
+    assert.equal(vault.totalShares.toString(), "0");
+    assert.equal(vaultBal.toString(), "0");
+    assert.equal(
+      (await program.account.userPosition.fetch(userAPositionPDA)).depositedAmount.toString(),
+      DEPOSIT_A.toString(),
+    );
+    assert.equal(
+      (await program.account.userPosition.fetch(userBPositionPDA)).depositedAmount.toString(),
+      DEPOSIT_B.toString(),
+    );
+    assert.equal(
+      (await program.account.userPosition.fetch(userCPositionPDA)).depositedAmount.toString(),
+      (25 * 10 ** TOKEN_DECIMALS).toString(),
+    );
   });
 });

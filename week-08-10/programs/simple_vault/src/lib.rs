@@ -100,9 +100,16 @@ pub mod simple_vault {
         vault.total_tokens = vault.total_tokens.checked_add(amount).ok_or(VaultError::MathOverflow)?;
         vault.total_shares = vault.total_shares.checked_add(shares).ok_or(VaultError::MathOverflow)?;
 
+        // Preserve a user's lifetime contribution separately from aggregate vault totals.
+        let position = &mut ctx.accounts.user_position;
+        position.deposited_amount = position
+            .deposited_amount
+            .checked_add(amount)
+            .ok_or(VaultError::MathOverflow)?;
+
         msg!(
-            "Deposit: {} tokens → {} shares (total_tokens={}, total_shares={})",
-            amount, shares, vault.total_tokens, vault.total_shares
+            "Deposit: {} tokens → {} shares (user_deposited={}, total_tokens={}, total_shares={})",
+            amount, shares, position.deposited_amount, vault.total_tokens, vault.total_shares
         );
         Ok(())
     }
@@ -321,6 +328,16 @@ pub struct Deposit<'info> {
     )]
     pub user_share_account: Account<'info, TokenAccount>,
 
+    /// Per-user card is constrained to this vault and signer, preventing cross-user updates.
+    #[account(
+        mut,
+        seeds = [b"user_position", vault_state.key().as_ref(), user.key().as_ref()],
+        bump = user_position.bump,
+        constraint = user_position.vault == vault_state.key() @ VaultError::Unauthorized,
+        constraint = user_position.user == user.key() @ VaultError::Unauthorized,
+    )]
+    pub user_position: Account<'info, UserPosition>,
+
     #[account(mut)]
     pub user: Signer<'info>,
 
@@ -401,7 +418,7 @@ impl VaultState {
 pub struct UserPosition {
     pub vault: Pubkey,             // 32 — vault, к которому относится карточка
     pub user: Pubkey,              // 32 — владелец карточки
-    pub deposited_amount: u64,      // 8 — учёт внесённых токенов (будет обновляться на неделе 9)
+    pub deposited_amount: u64,      // 8 — совокупные исторические депозиты пользователя
     pub bump: u8,                  // 1 — bump PDA
 }
 

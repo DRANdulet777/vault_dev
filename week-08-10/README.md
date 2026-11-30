@@ -39,7 +39,7 @@ withdraw(shares)   сжигает shares → возвращает токены �
 ### 1. Установить зависимости
 
 ```bash
-cd vault-simple
+cd week-08-10
 yarn install
 ```
 
@@ -112,7 +112,7 @@ vault-simple/
 │       └── src/
 │           └── lib.rs           # весь контракт (инструкции + аккаунты + ошибки)
 └── tests/
-    └── vault.ts                 # TypeScript тесты (два пользователя)
+    └── vault.ts                 # TypeScript тесты (три пользователя)
 ```
 
 ---
@@ -122,10 +122,12 @@ vault-simple/
 Тесты (`tests/vault.ts`) покрывают:
 
 1. **initialize_vault** — vault создан, `total_tokens=0`, `total_shares=0`
-2. **UserA deposit 100** — получает 100 shares (1:1, первый депозит)
-3. **UserB deposit 50** — получает 50 shares, соотношение A/B = 66.7%/33.3%
-4. **UserA withdraw 50 shares** — получает 50 токенов обратно
-5. **Итог** — UserA и UserB по 50 shares (50%/50%), on-chain баланс совпадает с vault state
+2. **initialize_user_position** — три пользователя получают отдельные PDA карточки.
+3. **UserA deposit 100 / UserB deposit 50** — проверяются shares, агрегированный учёт и накопительная сумма депозитов в каждой карточке.
+4. **UserA withdraw 50 shares** — проверяется возврат токенов; `deposited_amount` остаётся исторической суммой внесённых средств.
+5. **UserC deposit 25; all users withdraw** — все shares сожжены, баланс vault равен нулю, карточки сохраняют историю взносов.
+
+`deposit` требует `UserPosition` PDA именно для пары vault/user и увеличивает `deposited_amount` с проверкой переполнения. Это накопительная сумма внесений, а не текущая оценка позиции; снятие средств не уменьшает её. Ошибки обновления откатывают всю атомарную транзакцию, включая токеновые CPI.
 
 ---
 
@@ -150,14 +152,15 @@ vault-simple/
 
 ---
 
-## Задание для практики
+## Дополнительные изменения для Weeks 8–10
 
-Реализовать самостоятельно или изменить:
+- Реализован персональный накопительный учёт депозитов с overflow-проверкой и привязкой PDA к vault и signer.
+- Тестовый сценарий расширен до трёх пользователей и полного выхода с проверкой нулевого остатка vault.
+- Комиссия, пауза и минимальный депозит оставлены как факультативные упражнения из исходного README; точный статус требований сверяется с методичкой.
 
-- [ ] Добавить **комиссию 1%** при депозите (переводить на `fee_wallet`)
-- [ ] Добавить **паузу** (`is_paused: bool`) — admin может остановить депозиты
-- [ ] Добавить **минимальный депозит** (например, ≥ 1 токен)
-- [ ] Написать тест: **три пользователя** делают deposit → все выводят → vault пуст
+### Devnet verification (2026-11-30)
+
+The updated program was built and upgraded at the existing Devnet program ID `37PfigNAsLbR5tvELUntMGqXhtaYHufvtrP78ZbD2iW5`; the upgrade transaction is [QqG8MKH2Cc6Jo5wHqkhqbjmqN4uBcxaXbPXCb3NBZacekNVrcnZhFsWWPtRBdNn9TWM1BPt1Tx5TeGD5Skezs8J](https://explorer.solana.com/tx/QqG8MKH2Cc6Jo5wHqkhqbjmqN4uBcxaXbPXCb3NBZacekNVrcnZhFsWWPtRBdNn9TWM1BPt1Tx5TeGD5Skezs8J?cluster=devnet). The Devnet integration suite then passed all 7 tests. Representative test transactions: [vault initialization](https://explorer.solana.com/tx/5JmZYTx2TY9wqYcQPY6mTaC9WWnWYVDjyFjkwET4rdxTMKHTRx6Qqy1MoeFb8qneEsQNJk4PpH5Gnm7MYtsoVJSu?cluster=devnet), [User A deposit](https://explorer.solana.com/tx/3Hi6neerWr5F4L4pHzcTnbpSMcDXPFLMrajfkupHqv6DQXBLwhGqfBo3S2eUxEXdLPCbkByppQDvzAcHaZCNBXGk?cluster=devnet), [User B deposit](https://explorer.solana.com/tx/55Qq2NAHgYpKe3kQuZZ1zDBuymB8Kxx1tVeC6CPT6nT3KC45VUzaRpH1eXaKNTBcohAtPt8PJaMsfFREn3gRh1z2?cluster=devnet), and [User A partial withdrawal](https://explorer.solana.com/tx/65rjNQoENfPyfeBT9isz5CxMhQ8g6Me9DCTJXLYsBAwyMFbu5ea3ukz7h83hWRd2PRygEef73697nPPwn4ksY2yM?cluster=devnet).
 
 ---
 
@@ -189,7 +192,7 @@ VaultState PDA  <--- token mint
 `UserPosition` хранит:
 - `vault` — адрес vault;
 - `user` — адрес пользователя;
-- `deposited_amount` — учёт внесённой суммы (на этапе недели 8 инициализируется нулём; логика обновления появится на этапе депозитов);
+- `deposited_amount` — историческая совокупная сумма успешных депозитов; инициализируется нулём и обновляется при каждом `deposit`;
 - `bump` — bump PDA.
 
 ### Создание карточки
@@ -198,7 +201,7 @@ VaultState PDA  <--- token mint
 
 ### Проверка
 
-В тесте проверяется создание карточек двух пользователей, соответствие полей `vault` и `user`, начальное значение `deposited_amount = 0` и уникальность адресов карточек.
+В тесте проверяется создание карточек трёх пользователей, соответствие полей `vault` и `user`, начальное значение `deposited_amount = 0`, уникальность адресов, учёт депозитов и полное закрытие vault после вывода всех shares.
 
 ### PDA seeds
 
