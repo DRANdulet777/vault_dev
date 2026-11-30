@@ -7,7 +7,7 @@
 | 8 | `initialize_user_position` creates user/vault PDAs; integration test now creates distinct cards for three users. | Implemented and Devnet-tested. |
 | 9 | `deposit` validates the matching card and checked-adds cumulative deposits; integration tests verify per-user totals. | Implemented and Devnet-tested. |
 | 10 | `withdraw` burns shares and returns assets; three-user integration exits all shares and checks vault and share balances are zero. | Implemented and Devnet-tested. |
-| 11 | Pool/position configuration and historical signatures are documented. Added a read-only evidence verifier and a Devnet-only, dry-run-by-default position builder. | Both historical signatures returned finalized; read-only position builder dry run passed. |
+| 11 | Pool/position configuration and historical signatures are documented. Added a read-only evidence verifier and a Devnet-only, dry-run-by-default position builder. | Both historical signatures returned finalized; verifier confirmed pool and NFT mint accounts and their owners; position builder dry run passed. |
 | 12 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
 | 13 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
 | 14 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
@@ -25,7 +25,7 @@
 - `anchor build`: passed after the account layout update; emitted existing Rust/Anchor macro warnings, including ambiguous instruction-handler glob re-exports, deprecated `AccountInfo::realloc`, and SBF syscall declarations in the local test build.
 - `npx tsc --noEmit`: passed after IDL regeneration.
 - `solana confirm -v <signature> --url devnet`: both Week 11 signatures returned successfully; the pool creation transaction was finalized at slot 525403764 (2026-11-23 15:40:32 +05:00). The position transaction also returned finalized/Status: Ok.
-- `yarn verify:week11`: account lookups failed in sandboxed Node due to RPC connection limits; both signatures independently verified with Solana CLI.
+- `yarn verify:week11` (network-enabled): passed; pool account and NFT mint account exist, owners are Raydium CLMM and Token-2022, and both recorded signatures are finalized.
 - `yarn week11:position`: dry run passed; verified token order, 60 tick spacing, calculated range prices, and built an unsigned transaction. It did not send a transaction.
 - `cargo test`: passed (1 unit test; 0 failures, 0 doc tests).
 - `yarn test` on Devnet after upgrading program: passed (7 integration tests; 0 failures). The suite created a fresh vault and exercised three depositors and full exit.

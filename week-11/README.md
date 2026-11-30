@@ -13,7 +13,7 @@ This folder records the existing Raydium CLMM exercise and provides a read-only 
 - Recorded range: ticks -1080 to 900; approximately 0.8976324433 to 1.0941693603 VTA per VTB
 - Recorded base contribution: 0.1 VTB
 
-The pool-creation signature is `5mKJJCnruo7FynruV61EhWbhUEumKhVKomqrHfM7gxRGWoGW32D7BN42x2xHQqNvErzwrR988ssaAbYL4QnUPpNj`; position-opening signature is `5pFSR37R3jnhfo16zoG9obkyJxAH8vsdoZTxdje86xdwEbcHuGkkRAmEGavZcQUNA3GuHn5iWK2qoEFFtk7oYqaG`. Both signatures were queried against Devnet with `solana confirm -v` on 2026-11-30 and returned `Finalized`/`Status: Ok`. The pool-creation transaction trace includes the recorded pool and both token mints. The account verifier below could not query account state because the sandboxed Node RPC request failed to connect; run it from a network-enabled WSL terminal for the additional pool/NFT account checks.
+The pool-creation signature is `5mKJJCnruo7FynruV61EhWbhUEumKhVKomqrHfM7gxRGWoGW32D7BN42x2xHQqNvErzwrR988ssaAbYL4QnUPpNj`; position-opening signature is `5pFSR37R3jnhfo16zoG9obkyJxAH8vsdoZTxdje86xdwEbcHuGkkRAmEGavZcQUNA3GuHn5iWK2qoEFFtk7oYqaG`. Both signatures were queried against Devnet and returned finalized: pool creation at slot 525403764 and position opening at slot 525412653. The verifier confirmed that the pool account is owned by Raydium CLMM and the NFT mint account exists under Token-2022.
 
 ## Reproducibility
 
