@@ -1,71 +1,28 @@
-# Week 11 — Raydium CLMM Liquidity Position
+# Week 11 — Raydium CLMM liquidity position (Devnet)
 
-## Overview
+This folder records the existing Raydium CLMM exercise and provides a read-only verifier. It does not create a pool, open a position, or require a signing wallet.
 
-This week involved working with Raydium CLMM (Concentrated Liquidity Market Maker) on Solana Devnet. A liquidity pool was created and a concentrated liquidity position was opened using the Raydium SDK V2.
+## Recorded configuration
 
-## Network
-
-- Network: Solana Devnet
-- RPC: https://api.devnet.solana.com
-- Protocol: Raydium CLMM
-
-## Pool Information
-
-- Pool ID: `HRZgYcmpFyz56j9zBXnbzBHPoe8YU7LLhapsSrZkXRY8`
+- Network: Solana Devnet (`https://api.devnet.solana.com`)
+- Pool: `HRZgYcmpFyz56j9zBXnbzBHPoe8YU7LLhapsSrZkXRY8`
 - Token A (VTB): `5dedx3kuaECFxN24hHtD5PiBZf9EMC1tKRu9czk6f8Vq`
 - Token B (VTA): `BKqoEQ8i4owpRMmGxfKk55WETq689wkAr5NghxPkUa14`
-- Initial price: 1:1
-- Fee rate: 0.25%
-- Tick spacing: 60
+- Initial price: 1:1; fee: 0.25%; tick spacing: 60
+- Position NFT mint: `EEPX2kjYMEVFBQrhgtgWNuLfqFYN3PPTvwGr2TNwGPYY`
+- Recorded range: ticks -1080 to 900; approximately 0.8976324433 to 1.0941693603 VTA per VTB
+- Recorded base contribution: 0.1 VTB
 
-## Liquidity Position
+The pool-creation signature is `5mKJJCnruo7FynruV61EhWbhUEumKhVKomqrHfM7gxRGWoGW32D7BN42x2xHQqNvErzwrR988ssaAbYL4QnUPpNj`; position-opening signature is `5pFSR37R3jnhfo16zoG9obkyJxAH8vsdoZTxdje86xdwEbcHuGkkRAmEGavZcQUNA3GuHn5iWK2qoEFFtk7oYqaG`. Both signatures were queried against Devnet with `solana confirm -v` on 2026-11-30 and returned `Finalized`/`Status: Ok`. The pool-creation transaction trace includes the recorded pool and both token mints. The account verifier below could not query account state because the sandboxed Node RPC request failed to connect; run it from a network-enabled WSL terminal for the additional pool/NFT account checks.
 
-- Position type: Concentrated liquidity
-- Base amount: 0.1 VTB
-- Lower tick: -1080
-- Upper tick: 900
-- Lower price: 0.89763244330945058506
-- Upper price: 1.09416936026020641922
+## Reproducibility
 
-## Position NFT
+From `week-08-10/`, install the existing workspace dependencies with `yarn install`, then run:
 
-- NFT Mint: `EEPX2kjYMEVFBQrhgtgWNuLfqFYN3PPTvwGr2TNwGPYY`
+```sh
+yarn verify:week11
+```
 
-## Transactions
+The read-only script checks that the pool and NFT mint accounts exist on Devnet, reports their owning programs, and checks both transaction signatures against Devnet transaction history. It needs outbound RPC access but no wallet or funds.
 
-### Pool Creation
-
-`5mKJJCnruo7FynruV61EhWbhUEumKhVKomqrHfM7gxRGWoGW32D7BN42x2xHQqNvErzwrR988ssaAbYL4QnUPpNj`
-
-[View on Solana Explorer](https://explorer.solana.com/tx/5mKJJCnruo7FynruV61EhWbhUEumKhVKomqrHfM7gxRGWoGW32D7BN42x2xHQqNvErzwrR988ssaAbYL4QnUPpNj?cluster=devnet)
-
-### Position Opening
-
-`5pFSR37R3jnhfo16zoG9obkyJxAH8vsdoZTxdje86xdwEbcHuGkkRAmEGavZcQUNA3GuHn5iWK2qoEFFtk7oYqaG`
-
-[View on Solana Explorer](https://explorer.solana.com/tx/5pFSR37R3jnhfo16zoG9obkyJxAH8vsdoZTxdje86xdwEbcHuGkkRAmEGavZcQUNA3GuHn5iWK2qoEFFtk7oYqaG?cluster=devnet)
-
-## Result
-
-A CLMM pool was created on Solana Devnet and a concentrated liquidity position was opened. The position is represented by an NFT and configured with a specific price range.
-
-## Technologies
-
-- Solana
-- Solana Devnet
-- Raydium CLMM
-- Raydium SDK V2
-- TypeScript
-- Node.js
-
-## Price Range Selection
-
-- Initial/current reference price: 1 VTB = 1 VTA
-- Lower price boundary: 0.8976324433 VTA per VTB
-- Upper price boundary: 1.0941693603 VTA per VTB
-
-The price range was selected around the initial pool price of 1:1.
-The range provides room for price fluctuations in both directions
-while keeping liquidity concentrated within a defined interval.
-The selected tick boundaries are compatible with the pool's tick spacing.
+The existing scripts in `raydium-sdk-V2-demo` were inspected as an external reference only; no unrelated demo files or credentials were copied into this repository.

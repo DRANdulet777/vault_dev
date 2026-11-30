@@ -5,7 +5,8 @@
     "build": "anchor build",
     "test": "anchor test --provider.cluster devnet --skip-local-validator --skip-deploy",
     "deploy": "anchor deploy --provider.cluster devnet",
-    "open-position": "npx ts-node scripts/open-position.ts"
+    "open-position": "npx ts-node scripts/open-position.ts",
+    "verify:week11": "npx ts-node scripts/verify-week11-devnet.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.31.1",
