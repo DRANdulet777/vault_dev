@@ -1,20 +1,20 @@
 # Weeks 8–14 course audit
 
-**Specification status:** the supplied `Методичка_Solana_недели_8-15.pdf` is an 8-page vector-only PDF. It contains no selectable text; the WSL image has no PDF renderer or OCR utility, and installation could not proceed because `sudo` requires an interactive terminal. As a result, the exact weekly requirements cannot be quoted or verified yet. The notes below describe repository evidence only and do not substitute inferred requirements for the PDF.
+**Specification status:** the PDF is present in the WSL workspace, but the available command-line tools cannot extract its vector-rendered text. No OCR tools were installed. This update implements the concrete Week 8–11 gaps evidenced by the source and prior README; exact Weeks 12–14 requirements are expected in the user's next message and must be added before claiming full completion.
 
 | Week | Repository evidence | Status |
 |---|---|---|
-| 8 | `week-08-10/programs/simple_vault/src/lib.rs`: `initialize_user_position`, `UserPosition` PDA; tests create cards for two users. | Implemented in repository; exact PDF match pending. |
-| 9 | `deposit` transfers SPL tokens, mints shares, and updates aggregate totals. `UserPosition.deposited_amount` is not updated; `Deposit` does not receive the user-position PDA. | Partial; exact PDF match pending. |
-| 10 | `withdraw` burns shares, transfers tokens from vault PDA, and updates aggregate totals. Tests cover deposits and partial withdrawal. | Implemented at aggregate level; exact PDF match pending. |
-| 11 | README records Raydium pool, range, NFT, and two transaction signatures. Read-only verifier added under `week-08-10/scripts/verify-week11-devnet.ts`. | Both recorded signatures queried against Devnet and returned `Finalized` / `Status: Ok`; creation trace includes the pool and both token mints. Account-state verifier is blocked by Node RPC networking in this sandbox. |
+| 8 | `initialize_user_position` creates user/vault PDAs; integration test now creates distinct cards for three users. | Implemented and Devnet-tested. |
+| 9 | `deposit` validates the matching card and checked-adds cumulative deposits; integration tests verify per-user totals. | Implemented and Devnet-tested. |
+| 10 | `withdraw` burns shares and returns assets; three-user integration exits all shares and checks vault and share balances are zero. | Implemented and Devnet-tested. |
+| 11 | Pool/position configuration and historical signatures are documented. Added a read-only evidence verifier and a Devnet-only, dry-run-by-default position builder. | Both historical signatures returned finalized; read-only position builder dry run passed. |
 | 12 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
 | 13 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
 | 14 | No separate implementation or tests found in tracked repository files. | Not assessed against PDF; no implementation claimed. |
 
 ## Existing implementation notes
 
-- Weeks 8–10 share a single Anchor program and test suite in `week-08-10/`; this makes per-week attribution limited.
+- Weeks 8–10 share a single Anchor program and test suite in `week-08-10/`; the changes are attributed in the README by operation and test case.
 - The vault uses checked arithmetic for share conversions and aggregate accounting, rejects zero deposits/withdrawals and zero-rounded conversions, and authenticates CLMM administration against the stored vault admin.
 - Raydium CLMM open/close CPI entrypoints are in `week-08-10/programs/simple_vault/src/instructions/`. Week 11's recorded SDK transaction evidence is separate from these vault-managed CPI entrypoints.
 - The current README contains a list of proposed practice modifications (fee, pause, minimum deposit), but those are presented as exercises and are not treated as course requirements without the methodology PDF.
@@ -22,15 +22,18 @@
 ## Checks and evidence
 
 - Initial Git status: branch `main`, tracking `origin/main`, no modifications; the supplied PDF was already untracked and has been preserved.
-- `anchor build`: completed successfully; emitted existing Rust/Anchor macro warnings, including ambiguous instruction-handler glob re-exports, deprecated `AccountInfo::realloc`, and SBF syscall declarations in the local test build.
-- `npx tsc --noEmit`: completed successfully.
+- `anchor build`: passed after the account layout update; emitted existing Rust/Anchor macro warnings, including ambiguous instruction-handler glob re-exports, deprecated `AccountInfo::realloc`, and SBF syscall declarations in the local test build.
+- `npx tsc --noEmit`: passed after IDL regeneration.
 - `solana confirm -v <signature> --url devnet`: both Week 11 signatures returned successfully; the pool creation transaction was finalized at slot 525403764 (2026-11-23 15:40:32 +05:00). The position transaction also returned finalized/Status: Ok.
-- `yarn verify:week11`: attempted; its Node RPC request failed to connect from the sandbox. The script itself is included in the TypeScript compilation check.
+- `yarn verify:week11`: account lookups failed in sandboxed Node due to RPC connection limits; both signatures independently verified with Solana CLI.
+- `yarn week11:position`: dry run passed; verified token order, 60 tick spacing, calculated range prices, and built an unsigned transaction. It did not send a transaction.
 - `cargo test`: passed (1 unit test; 0 failures, 0 doc tests).
+- `yarn test` on Devnet after upgrading program: passed (7 integration tests; 0 failures). The suite created a fresh vault and exercised three depositors and full exit.
+- Devnet program upgrade signature: `QqG8MKH2Cc6Jo5wHqkhqbjmqN4uBcxaXbPXCb3NBZacekNVrcnZhFsWWPtRBdNn9TWM1BPt1Tx5TeGD5Skezs8J` for program `37PfigNAsLbR5tvELUntMGqXhtaYHufvtrP78ZbD2iW5`.
+- Representative integration signatures: initialize `5JmZYTx2TY9wqYcQPY6mTaC9WWnWYVDjyFjkwET4rdxTMKHTRx6Qqy1MoeFb8qneEsQNJk4PpH5Gnm7MYtsoVJSu`; deposit A `3Hi6neerWr5F4L4pHzcTnbpSMcDXPFLMrajfkupHqv6DQXBLwhGqfBo3S2eUxEXdLPCbkByppQDvzAcHaZCNBXGk`; deposit B `55Qq2NAHgYpKe3kQuZZ1zDBuymB8Kxx1tVeC6CPT6nT3KC45VUzaRpH1eXaKNTBcohAtPt8PJaMsfFREn3gRh1z2`; partial withdrawal `65rjNQoENfPyfeBT9isz5CxMhQ8g6Me9DCTJXLYsBAwyMFbu5ea3ukz7h83hWRd2PRygEef73697nPPwn4ksY2yM`.
 
 ## Remaining work
 
-1. Make the methodology PDF text/OCR accessible so Weeks 8–14 can be assessed against exact requirements.
-2. Record outcomes of build and TypeScript checks after they complete.
-3. Run the read-only Week 11 verifier with working Devnet RPC access.
-4. Implement and test any missing PDF requirements, especially Weeks 12–14.
+1. Incorporate exact Weeks 12–14 requirements when supplied by the user.
+2. Confirm exact Weeks 8–11 methodology checklist entries against the readable PDF, without installing OCR tools.
+3. Commit the new implementation/docs and push after all requirements are addressed.
